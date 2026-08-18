@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Barre flottante de prévisualisation : X | texte éditable | ✓ -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/bg_preview_bar"
+    android:elevation="8dp"
+    android:paddingStart="4dp"
+    android:paddingEnd="4dp"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
+
+    <ImageButton
+        android:id="@+id/preview_cancel"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Annuler"
+        android:src="@drawable/ic_close" />
+
+    <EditText
+        android:id="@+id/preview_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:background="@android:color/transparent"
+        android:hint="Transcription…"
+        android:textColor="#FF000000"
+        android:textColorHint="#FF888888"
+        android:inputType="textMultiLine"
+        android:maxLines="3"
+        android:minHeight="44dp"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:textSize="15sp" />
+
+    <ImageButton
+        android:id="@+id/preview_confirm"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Valider"
+        android:src="@drawable/ic_check" />
+</LinearLayout>

@@ -1,0 +1,8 @@
+# Dossiers de build / cache (jamais copiés dans le contexte Docker)
+app/build/
+.gradle/
+build/
+.idea/
+*.iml
+local.properties
+.kotlin/

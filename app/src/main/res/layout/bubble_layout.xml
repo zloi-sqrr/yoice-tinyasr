@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vue de la bulle flottante :
+     - mic_container : icone micro (idle), equaliseur (enregistrement), spinner (transcription), duree
+     - bubble_cancel / bubble_confirm : X / check, visibles uniquement pendant l enregistrement (mode bascule) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <FrameLayout
+        android:id="@+id/mic_container"
+        android:layout_width="64dp"
+        android:layout_height="64dp"
+        android:background="@drawable/bg_bubble_idle">
+
+        <!-- Anneau tournant pendant l'enregistrement (rotation pure : ne peut jamais
+             deborder de ses propres bornes, contrairement a un scale). -->
+        <ImageView
+            android:id="@+id/bubble_ring"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="null"
+            android:src="@drawable/ic_ring"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/bubble_mic"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Dictee vocale"
+            android:padding="14dp"
+            android:src="@drawable/ic_mic" />
+
+        <!-- Equaliseur : 5 barres animees pendant l'enregistrement, a la place du micro.
+             Reste dans les bornes du cercle 64dp (pas de scale du cercle lui-meme,
+             ce qui evite le rognage qu'on avait avec l'ancienne pulsation). -->
+        <LinearLayout
+            android:id="@+id/bubble_equalizer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:visibility="gone">
+
+            <View android:id="@+id/eq_bar_1" android:layout_width="3dp" android:layout_height="8dp" android:layout_marginEnd="3dp" android:background="@drawable/bg_eq_bar" />
+            <View android:id="@+id/eq_bar_2" android:layout_width="3dp" android:layout_height="14dp" android:layout_marginEnd="3dp" android:background="@drawable/bg_eq_bar" />
+            <View android:id="@+id/eq_bar_3" android:layout_width="3dp" android:layout_height="20dp" android:layout_marginEnd="3dp" android:background="@drawable/bg_eq_bar" />
+            <View android:id="@+id/eq_bar_4" android:layout_width="3dp" android:layout_height="14dp" android:layout_marginEnd="3dp" android:background="@drawable/bg_eq_bar" />
+            <View android:id="@+id/eq_bar_5" android:layout_width="3dp" android:layout_height="8dp" android:background="@drawable/bg_eq_bar" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/bubble_progress"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="center"
+            android:indeterminateTint="@android:color/white"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/bubble_duration"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="3dp"
+            android:textColor="#FF000000"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <ImageButton
+        android:id="@+id/bubble_cancel"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_preview_bar"
+        android:contentDescription="Annuler l enregistrement"
+        android:padding="9dp"
+        android:src="@drawable/ic_close"
+        android:visibility="gone" />
+
+    <ImageButton
+        android:id="@+id/bubble_confirm"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_preview_bar"
+        android:contentDescription="Arreter et transcrire"
+        android:padding="9dp"
+        android:src="@drawable/ic_check"
+        android:visibility="gone" />
+</LinearLayout>

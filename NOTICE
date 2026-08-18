@@ -1,0 +1,15 @@
+Yoice
+Copyright 2026 boyoyooo
+
+This product includes software adapted from TranSlander
+(https://github.com/hatsch/TranSlander), licensed under the Apache License,
+Version 2.0. See LICENSE for the full license text.
+
+Adapted files:
+  - app/src/main/java/com/dictee/selfhosted/asr/ParakeetRecognizer.kt
+  - app/src/main/java/com/dictee/selfhosted/asr/ModelManager.kt
+
+This product uses the NVIDIA Parakeet TDT speech recognition model,
+licensed under CC-BY-4.0, converted to ONNX by k2-fsa/sherpa-onnx
+(https://github.com/k2-fsa/sherpa-onnx). The model is downloaded on first
+run and is not distributed with this repository.

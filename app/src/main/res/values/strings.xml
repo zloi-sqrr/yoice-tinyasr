@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Yoice</string>
+    <string name="accessibility_service_label">Yoice (détection champ texte)</string>
+    <string name="accessibility_service_description">Détecte les champs de saisie pour afficher la bulle de dictée et injecter le texte transcrit.</string>
+</resources>
