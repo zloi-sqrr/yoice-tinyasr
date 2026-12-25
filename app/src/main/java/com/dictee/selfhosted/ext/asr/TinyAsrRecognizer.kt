@@ -13,10 +13,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class TinyAsrRecognizer(
     private val modelDir: File,
-    private val langs: String = "ru",
+    langs: String = DEFAULT_LANGS,
     private val beam: Int = 4,
     private val requestedThreads: Int = 0
 ) : SpeechRecognizerEngine {
+
+    private val langs: String = sanitizeLangs(langs)
 
     companion object {
         private const val TAG = "TinyAsrRecognizer"
@@ -25,6 +27,21 @@ class TinyAsrRecognizer(
         private const val VAD_MODEL = "silero_vad.onnx"
         private const val PARA_MODEL = "tinypar.tpar"
         private const val RELEASE_TIMEOUT_SECONDS = 2L
+        const val DEFAULT_LANGS = "ru,en"
+        private val ALLOWED_LANGS = setOf("ru", "en")
+
+        /**
+         * Нормализует список языков TinyASR: разрешены только `ru` и `en` (`uk` жёстко отключён).
+         * При пустом/невалидном вводе возвращает `"ru,en"` (русский первый — приоритет).
+         */
+        fun sanitizeLangs(raw: String?): String {
+            if (raw.isNullOrBlank()) return DEFAULT_LANGS
+            val filtered = raw.split(',')
+                .map { it.trim().lowercase() }
+                .filter { it in ALLOWED_LANGS }
+                .distinct()
+            return if (filtered.isEmpty()) DEFAULT_LANGS else filtered.joinToString(",")
+        }
     }
 
     override val engineType: AsrEngineType = AsrEngineType.TINYASR

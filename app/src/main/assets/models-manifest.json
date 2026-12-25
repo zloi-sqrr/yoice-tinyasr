@@ -4,7 +4,7 @@
   "tinyasr": {
     "id": "en-ru-uk",
     "version": "tzf7",
-    "displayName": "TinyASR RU/EN/UK (Telegram Zipformer2)",
+    "displayName": "TinyASR RU+EN (Telegram Zipformer2)",
     "baseUrl": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models",
     "files": [
       {

@@ -60,9 +60,9 @@
     <string name="engine_tinyasr">TinyASR (быстрый, ~35 МБ)</string>
     <string name="engine_parakeet">Parakeet TDT v3 (~600 МБ)</string>
     <string name="label_tinyasr_lang">Язык TinyASR</string>
-    <string name="lang_ru">Русский</string>
-    <string name="lang_ru_en">Русский + Английский</string>
-    <string name="lang_en">Английский</string>
+    <string name="lang_ru">Только русский</string>
+    <string name="lang_ru_en">Русский (приоритет) + Английский (без укр.)</string>
+    <string name="lang_en">Только английский</string>
     <string name="label_tinyasr_beam">Режим декодирования</string>
     <string name="beam_balanced">Баланс точности (beam 4)</string>
     <string name="beam_fast">Макс. скорость (greedy)</string>

@@ -13,8 +13,14 @@ class ExtPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_ENGINE_TYPE, value).apply()
 
     var tinyAsrLangs: String
-        get() = prefs.getString(KEY_TINYASR_LANGS, DEFAULT_TINYASR_LANGS) ?: DEFAULT_TINYASR_LANGS
-        set(value) = prefs.edit().putString(KEY_TINYASR_LANGS, value).apply()
+        get() {
+            val raw = prefs.getString(KEY_TINYASR_LANGS, DEFAULT_TINYASR_LANGS)
+            return com.dictee.selfhosted.ext.asr.TinyAsrRecognizer.sanitizeLangs(raw)
+        }
+        set(value) {
+            val clean = com.dictee.selfhosted.ext.asr.TinyAsrRecognizer.sanitizeLangs(value)
+            prefs.edit().putString(KEY_TINYASR_LANGS, clean).apply()
+        }
 
     var tinyAsrBeam: Int
         get() = prefs.getInt(KEY_TINYASR_BEAM, DEFAULT_TINYASR_BEAM)
@@ -141,7 +147,7 @@ class ExtPreferences(context: Context) {
         const val KEY_SHRINK_WHEN_IDLE = "shrink_when_idle"
 
         const val DEFAULT_ENGINE_TYPE = "tinyasr"
-        const val DEFAULT_TINYASR_LANGS = "ru"
+        const val DEFAULT_TINYASR_LANGS = "ru,en"
         const val DEFAULT_TINYASR_BEAM = 4
         const val DEFAULT_TINYASR_THREADS = 0
         const val DEFAULT_BUBBLE_SIZE_DP = 52
