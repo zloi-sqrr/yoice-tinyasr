@@ -1,4 +1,24 @@
-# Yoice
+# Yoice — TinyASR Edition
+
+> **Fork of [boyoyooo/yoice](https://github.com/boyoyooo/yoice)** (`tinyasr-edition` branch): adds on-device **TinyASR** (ARM64 JNI, `ru`/`en` priority), Russian UI, Gboard/keyboard visibility detection, smart text joining, and JSON themes (`amoled_mono`, `gboard_dark`, `gboard_light`, `graphite_minimal`).
+
+---
+
+## О проекте (Русский)
+
+**Yoice — TinyASR Edition** — форк офлайн-диктовки для Android с плавающей кнопкой (в стиле Wispr Flow), доработанный в ветке `tinyasr-edition`:
+
+- **Движок TinyASR (ARM64 JNI)** в дополнение к базовому Parakeet TDT v3 (`libtinyasr_jni.so`, `TinyAsrRecognizer`, `TinyAsrModelManager`, `models-manifest.json`), с приоритетом языков **`ru`, `en`** (и отключённым `uk`).
+- **Полностью русский интерфейс** (`values/strings.xml`, обновлённые экраны в `MainActivity.kt` и разметке).
+- **Умная работа с клавиатурой и текстом:**
+  - `KeyboardVisibilityDetector` — отслеживание видимости клавиатуры (включая Gboard) для аккуратного позиционирования плавающей кнопки.
+  - `SmartTextJoiner` и `TinyAsrTextFormatter` — корректная склейка и форматирование распознанного текста при вставке в поле ввода.
+- **Темы оформления на JSON** (`assets/themes/`): `amoled_mono`, `gboard_dark`, `gboard_light`, `graphite_minimal` (`ThemeRegistry`, `ThemeConfig`, `ThemeJsonParser`, `ThemeUiHelper`).
+- **Автономная работа:** распознавание выполняется полностью на устройстве через Android Accessibility API без облачных API.
+
+---
+
+# Yoice (Original README / English)
 
 A Wispr Flow-style floating-bubble voice dictation app for Android — but
 **100% on-device**: speech recognition runs locally via NVIDIA Parakeet TDT
