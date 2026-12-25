@@ -1,0 +1,32 @@
+{
+  "id": "graphite_minimal",
+  "name": "Графит",
+  "mode": "dark",
+  "description": "Сдержанная графитовая тема с мягкими акцентами",
+  "colors": {
+    "background": "#1E1F22",
+    "surface": "#2B2D30",
+    "surfaceElevated": "#35383D",
+    "stroke": "#3F4248",
+    "textPrimary": "#DFE1E5",
+    "textSecondary": "#9DA1A8",
+    "accent": "#8AB4F8",
+    "onAccent": "#11223B",
+    "bubbleIdleBg": "#3C3F44",
+    "bubbleIdleStroke": "#52565E",
+    "bubbleIdleIcon": "#DFE1E5",
+    "bubbleRecordingBg": "#443235",
+    "bubbleRecordingStroke": "#F28B82",
+    "bubbleRecordingIcon": "#F2F2F4",
+    "bubbleRing": "#F28B82",
+    "actionBg": "#35383D",
+    "actionIcon": "#DFE1E5",
+    "divider": "#3F4248"
+  },
+  "geometry": {
+    "cardCornerRadiusDp": 20,
+    "buttonCornerRadiusDp": 16,
+    "bubbleCornerRadiusDp": 999,
+    "bubbleStrokeWidthDp": 1.2
+  }
+}

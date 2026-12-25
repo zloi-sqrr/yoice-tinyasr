@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 1,
+  "updatedAt": "2026-12-19",
+  "tinyasr": {
+    "id": "en-ru-uk",
+    "version": "tzf7",
+    "displayName": "TinyASR RU/EN/UK (Telegram Zipformer2)",
+    "baseUrl": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models",
+    "files": [
+      {
+        "remoteName": "en-ru-uk.tzf.gz",
+        "localName": "en-ru-uk.tzf",
+        "compressed": true,
+        "sizeBytes": 33400935,
+        "sha256Compressed": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+        "sha256Uncompressed": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+        "required": true
+      },
+      {
+        "remoteName": "silero_vad.onnx.gz",
+        "localName": "silero_vad.onnx",
+        "compressed": true,
+        "sizeBytes": 1936861,
+        "sha256Compressed": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        "sha256Uncompressed": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+        "required": true
+      },
+      {
+        "remoteName": "tinypar.tpar.gz",
+        "localName": "tinypar.tpar",
+        "compressed": true,
+        "sizeBytes": 714826,
+        "sha256Compressed": "cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50",
+        "sha256Uncompressed": "0a1d94dd4580a67ba3a38946ff66681e2640bf02e411604410a12b6103896ac9",
+        "required": false
+      }
+    ]
+  }
+}

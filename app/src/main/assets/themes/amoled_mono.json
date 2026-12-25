@@ -1,0 +1,32 @@
+{
+  "id": "amoled_mono",
+  "name": "AMOLED Моно",
+  "mode": "dark",
+  "description": "Контрастная монохромная тема для OLED-экранов",
+  "colors": {
+    "background": "#000000",
+    "surface": "#111112",
+    "surfaceElevated": "#1C1C1E",
+    "stroke": "#262628",
+    "textPrimary": "#F2F2F2",
+    "textSecondary": "#8E8E93",
+    "accent": "#FFFFFF",
+    "onAccent": "#000000",
+    "bubbleIdleBg": "#242426",
+    "bubbleIdleStroke": "#3A3A3C",
+    "bubbleIdleIcon": "#F2F2F2",
+    "bubbleRecordingBg": "#2E1C1D",
+    "bubbleRecordingStroke": "#FF6B6B",
+    "bubbleRecordingIcon": "#FFFFFF",
+    "bubbleRing": "#FF6B6B",
+    "actionBg": "#242426",
+    "actionIcon": "#F2F2F2",
+    "divider": "#242426"
+  },
+  "geometry": {
+    "cardCornerRadiusDp": 20,
+    "buttonCornerRadiusDp": 16,
+    "bubbleCornerRadiusDp": 999,
+    "bubbleStrokeWidthDp": 1.2
+  }
+}

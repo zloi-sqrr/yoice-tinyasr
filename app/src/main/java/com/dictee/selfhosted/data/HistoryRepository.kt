@@ -16,7 +16,7 @@ import org.json.JSONObject
 class HistoryRepository(context: Context) {
 
     private val historyFile = File(context.filesDir, "history.jsonl")
-    private val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.FRENCH)
+    private val dateFormat = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru"))
 
     data class Entry(val text: String, val timestampMs: Long) {
         val wordCount: Int get() = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }

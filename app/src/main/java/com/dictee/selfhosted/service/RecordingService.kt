@@ -93,17 +93,13 @@ class RecordingService : Service() {
 
     private fun startForegroundCompat() {
         val notification = buildNotification()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-        } catch (_: Exception) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
@@ -111,17 +107,17 @@ class RecordingService : Service() {
     private fun buildNotification(): Notification {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Enregistrement",
+            getString(R.string.notif_recording_channel),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Enregistrement de la dictée en cours"
+            description = getString(R.string.notif_recording_text)
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(channel)
 
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Yoice")
-            .setContentText("Enregistrement en cours…")
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.notif_recording_text))
             .setSmallIcon(R.drawable.ic_launcher_glyph)
             .setOngoing(true)
             .build()

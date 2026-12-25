@@ -1,0 +1,32 @@
+{
+  "id": "gboard_dark",
+  "name": "Gboard Тёмная",
+  "mode": "dark",
+  "description": "Минималистичная тёмно-серая тема в стиле Gboard",
+  "colors": {
+    "background": "#141416",
+    "surface": "#1C1C1E",
+    "surfaceElevated": "#262629",
+    "stroke": "#2C2C2E",
+    "textPrimary": "#E3E3E5",
+    "textSecondary": "#9E9EA3",
+    "accent": "#A8C7FA",
+    "onAccent": "#0B1E38",
+    "bubbleIdleBg": "#353538",
+    "bubbleIdleStroke": "#4A4A4E",
+    "bubbleIdleIcon": "#E3E3E5",
+    "bubbleRecordingBg": "#3A2A2C",
+    "bubbleRecordingStroke": "#E57373",
+    "bubbleRecordingIcon": "#F2F2F4",
+    "bubbleRing": "#E57373",
+    "actionBg": "#2C2C2E",
+    "actionIcon": "#E3E3E5",
+    "divider": "#2C2C2E"
+  },
+  "geometry": {
+    "cardCornerRadiusDp": 20,
+    "buttonCornerRadiusDp": 16,
+    "bubbleCornerRadiusDp": 999,
+    "bubbleStrokeWidthDp": 1.2
+  }
+}

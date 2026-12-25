@@ -1,0 +1,32 @@
+{
+  "id": "gboard_light",
+  "name": "Gboard Светлая",
+  "mode": "light",
+  "description": "Чистая светлая тема в стиле Gboard",
+  "colors": {
+    "background": "#F2F4F7",
+    "surface": "#FFFFFF",
+    "surfaceElevated": "#E9ECF1",
+    "stroke": "#D6DAE0",
+    "textPrimary": "#1F1F1F",
+    "textSecondary": "#5F6368",
+    "accent": "#1A73E8",
+    "onAccent": "#FFFFFF",
+    "bubbleIdleBg": "#E1E3E8",
+    "bubbleIdleStroke": "#C8CDD5",
+    "bubbleIdleIcon": "#1F1F1F",
+    "bubbleRecordingBg": "#FCE8E6",
+    "bubbleRecordingStroke": "#D93025",
+    "bubbleRecordingIcon": "#D93025",
+    "bubbleRing": "#D93025",
+    "actionBg": "#E1E3E8",
+    "actionIcon": "#1F1F1F",
+    "divider": "#DDE1E6"
+  },
+  "geometry": {
+    "cardCornerRadiusDp": 20,
+    "buttonCornerRadiusDp": 16,
+    "bubbleCornerRadiusDp": 999,
+    "bubbleStrokeWidthDp": 1.2
+  }
+}

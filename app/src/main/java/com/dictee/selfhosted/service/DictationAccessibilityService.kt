@@ -11,6 +11,9 @@ import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
+import com.dictee.selfhosted.DicteeApp
+import com.dictee.selfhosted.ext.ime.KeyboardVisibilityDetector
+import com.dictee.selfhosted.ext.ime.SmartTextJoiner
 
 /** Résultat d'une tentative d'injection de texte. */
 enum class InjectionResult {
@@ -54,6 +57,7 @@ class DictationAccessibilityService : AccessibilityService() {
 
     // Sauvegarde du presse-papiers pour restauration après insertion.
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val clipboardToken = Any()
     private var previousClip: ClipData? = null
     private var lastInsertedText: String? = null
 
@@ -64,39 +68,76 @@ class DictationAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        mainHandler.removeCallbacksAndMessages(clipboardToken)
+        @Suppress("DEPRECATION")
+        focusedEditText?.recycle()
+        focusedEditText = null
+        @Suppress("DEPRECATION")
+        capturedNode?.recycle()
+        capturedNode = null
+        previousClip = null
+        lastInsertedText = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(clipboardToken)
+        @Suppress("DEPRECATION")
+        focusedEditText?.recycle()
+        focusedEditText = null
+        @Suppress("DEPRECATION")
         capturedNode?.recycle()
         capturedNode = null
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val prefs = (application as? DicteeApp)?.extPrefs
+        val showOnlyWithKeyboard = prefs?.showOnlyWithKeyboard ?: true
+        val onlyGboard = prefs?.onlyGboard ?: false
+
+        // Актуализируем состояние клавиатуры (Gboard / системная IME) через интерактивные окна.
+        val screenH = resources.displayMetrics.heightPixels
+        val kbState = KeyboardVisibilityDetector.detect(
+            windows = try { windows } catch (_: Exception) { null },
+            screenHeightPx = screenH,
+            onlyGboard = onlyGboard
+        )
+
+        FloatingBubbleService.instance?.onKeyboardStateChanged(kbState.isVisible, kbState.heightPx)
+
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
                 val node = event.source
                 if (node != null && isValidEditableField(node)) {
-                    setFocusedNode(node)
-                } else {
-                    // Focus sur un element non editable (icone, widget...) : la bulle
-                    // ne doit pas rester affichee (ex: retour a l ecran d accueil).
+                    setFocusedNode(node, shouldShow = !showOnlyWithKeyboard || kbState.isVisible)
+                } else if (!kbState.isVisible) {
                     clearFocusedNode()
                 }
             }
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                val root = rootInActiveWindow
-                val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                if (focused != null && isValidEditableField(focused)) {
-                    setFocusedNode(focused)
+                val root = try { rootInActiveWindow } catch (_: Exception) { null }
+                val focused = try { root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (_: Exception) { null }
+                val validField = focused != null && isValidEditableField(focused)
+                if (validField && focused != null) {
+                    setFocusedNode(focused, shouldShow = !showOnlyWithKeyboard || kbState.isVisible)
                 } else {
-                    // Fenetre/app sans champ editable focalise (ex: launcher/accueil) :
-                    // avant, on ne masquait que si `focused == null` precisement, ce qui
-                    // laissait la bulle affichee par erreur sur certains ecrans/launchers
-                    // (Vivo OriginOS notamment) qui ne remontent pas ce cas exactement pareil.
-                    clearFocusedNode()
+                    if (focused != null) {
+                        @Suppress("DEPRECATION")
+                        focused.recycle()
+                    }
+                    if (showOnlyWithKeyboard && kbState.isVisible) {
+                        // Клавиатура открыта (например, в приложении с WebView/compose-полем): показываем кнопку.
+                        showBubble()
+                    } else {
+                        clearFocusedNode()
+                    }
+                }
+                if (root != null) {
+                    @Suppress("DEPRECATION")
+                    root.recycle()
                 }
             }
         }
@@ -127,12 +168,16 @@ class DictationAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun setFocusedNode(node: AccessibilityNodeInfo) {
+    private fun setFocusedNode(node: AccessibilityNodeInfo, shouldShow: Boolean = true) {
         if (focusedEditText != null && focusedEditText !== node) {
             focusedEditText?.recycle()
         }
         focusedEditText = node
-        showBubble()
+        if (shouldShow) {
+            showBubble()
+        } else {
+            hideBubble()
+        }
     }
 
     private fun clearFocusedNode() {
@@ -220,10 +265,23 @@ class DictationAccessibilityService : AccessibilityService() {
         // Recentre le focus sur le champ cible (le curseur peut avoir bougé).
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
 
+        val smartSpacing = (application as? DicteeApp)?.extPrefs?.smartSpacing ?: true
+        val existingText = node.text
+        val selStart = node.textSelectionStart
+        val textBeforeCursor = if (existingText != null && selStart in 0..existingText.length) {
+            existingText.subSequence(0, selStart)
+        } else {
+            existingText
+        }
+        val preparedText = SmartTextJoiner.prepareTextForInsertion(textBeforeCursor, text, smartSpacing)
+
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        previousClip = clipboard.primaryClip
-        lastInsertedText = text
-        clipboard.setPrimaryClip(ClipData.newPlainText("dictée", text))
+        // Only save previousClip when we are not already waiting to restore from a rapid previous paste.
+        if (lastInsertedText == null) {
+            previousClip = clipboard.primaryClip
+        }
+        lastInsertedText = preparedText
+        clipboard.setPrimaryClip(ClipData.newPlainText("yoice", preparedText))
 
         val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
 
@@ -238,9 +296,11 @@ class DictationAccessibilityService : AccessibilityService() {
      * copie faite par l'utilisateur entre-temps).
      */
     private fun scheduleClipboardRestore() {
-        mainHandler.postDelayed({
+        val restoreRunnable = Runnable {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val currentText = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            val currentText = if (clipboard.primaryClip?.itemCount ?: 0 > 0) {
+                clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            } else null
             if (currentText == lastInsertedText) {
                 if (previousClip != null) {
                     clipboard.setPrimaryClip(previousClip!!)
@@ -250,7 +310,9 @@ class DictationAccessibilityService : AccessibilityService() {
             }
             previousClip = null
             lastInsertedText = null
-        }, 2500)
+        }
+        mainHandler.removeCallbacksAndMessages(clipboardToken)
+        mainHandler.postAtTime(restoreRunnable, clipboardToken, android.os.SystemClock.uptimeMillis() + 2500)
     }
 
     // --- Affichage / masquage de la bulle flottante ---
@@ -260,10 +322,11 @@ class DictationAccessibilityService : AccessibilityService() {
         if (bubble != null) {
             bubble.showBubble()
         } else {
+            if (!android.provider.Settings.canDrawOverlays(this)) return
             val intent = Intent(this, FloatingBubbleService::class.java).apply {
                 action = FloatingBubbleService.ACTION_SHOW
             }
-            ContextCompat.startForegroundService(this, intent)
+            runCatching { ContextCompat.startForegroundService(this, intent) }
         }
     }
 

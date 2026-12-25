@@ -43,9 +43,16 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+
     // Reconnaissance vocale locale : NVIDIA Parakeet TDT v3 via sherpa-onnx (k2-fsa).
     // AAR officielle pre-compilee (github.com/k2-fsa/sherpa-onnx/releases), toutes ABI incluses.
     implementation(files("libs/sherpa-onnx-1.13.5.aar"))

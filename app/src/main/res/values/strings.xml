@@ -1,5 +1,134 @@
 <resources>
     <string name="app_name">Yoice</string>
-    <string name="accessibility_service_label">Yoice (détection champ texte)</string>
-    <string name="accessibility_service_description">Détecte les champs de saisie pour afficher la bulle de dictée et injecter le texte transcrit.</string>
+    <string name="accessibility_service_label">Yoice (распознавание и вставка текста)</string>
+    <string name="accessibility_service_description">Определяет открытие клавиатуры и активные поля ввода для показа плавающей кнопки диктовки и безопасной вставки распознанного текста.</string>
+
+    <!-- Навигация -->
+    <string name="nav_home">Главная</string>
+    <string name="nav_settings">Настройки</string>
+
+    <!-- Главный экран -->
+    <string name="home_recent_history">История диктовок</string>
+    <string name="home_no_dictations">Нет диктовок</string>
+    <string name="home_history_empty">История пуста. Нажмите на кнопку микрофона над клавиатурой, чтобы начать диктовку.</string>
+    <string name="home_copy">Копировать</string>
+    <string name="home_delete">Удалить</string>
+    <string name="home_copied">Скопировано</string>
+    <string name="home_clear_history">Очистить</string>
+    <string name="home_clear_history_confirm">Удалить всю историю диктовок?</string>
+
+    <!-- Плюралы -->
+    <plurals name="words_count">
+        <item quantity="one">%d слово</item>
+        <item quantity="few">%d слова</item>
+        <item quantity="many">%d слов</item>
+        <item quantity="other">%d слов</item>
+    </plurals>
+    <plurals name="dictations_count">
+        <item quantity="one">%d диктовка</item>
+        <item quantity="few">%d диктовки</item>
+        <item quantity="many">%d диктовок</item>
+        <item quantity="other">%d диктовок</item>
+    </plurals>
+
+    <!-- Уведомления сервисов -->
+    <string name="notif_bubble_channel">Плавающая кнопка диктовки</string>
+    <string name="notif_bubble_channel_desc">Отображение кнопки микрофона при открытии клавиатуры</string>
+    <string name="notif_bubble_text">Готов к диктовке</string>
+    <string name="notif_recording_channel">Запись голоса</string>
+    <string name="notif_recording_text">Идёт запись речи…</string>
+
+    <!-- Статусы и сообщения диктовки -->
+    <string name="msg_no_editable_field">Нет активного текстового поля</string>
+    <string name="msg_mic_permission_missing">Нет разрешения на микрофон</string>
+    <string name="msg_no_audio">Звук не записан</string>
+    <string name="msg_max_duration">Достигнута максимальная длительность (5 мин)</string>
+    <string name="msg_model_not_ready">Модель не установлена — откройте Yoice для загрузки</string>
+    <string name="msg_transcription_error">Ошибка распознавания: %1$s</string>
+    <string name="msg_transcription_cancelled">Распознавание отменено</string>
+    <string name="msg_accessibility_disabled">Служба специальных возможностей отключена</string>
+    <string name="msg_copied_fallback">Поле недоступно — текст скопирован в буфер обмена</string>
+    <string name="msg_copied_clipboard">Текст скопирован в буфер обмена</string>
+    <string name="msg_confirm_copy_again">Поле недоступно — нажмите ✓ ещё раз для копирования</string>
+    <string name="msg_insert_failed">Не удалось вставить текст в это поле</string>
+    <string name="preview_hint">Текст распознавания</string>
+    <string name="action_cancel">Отменить</string>
+    <string name="action_confirm">Подтвердить</string>
+
+    <!-- Настройки: секция движка ASR -->
+    <string name="section_engine">Движок распознавания</string>
+    <string name="engine_tinyasr">TinyASR (быстрый, ~35 МБ)</string>
+    <string name="engine_parakeet">Parakeet TDT v3 (~600 МБ)</string>
+    <string name="label_tinyasr_lang">Язык TinyASR</string>
+    <string name="lang_ru">Русский</string>
+    <string name="lang_ru_en">Русский + Английский</string>
+    <string name="lang_en">Английский</string>
+    <string name="label_tinyasr_beam">Режим декодирования</string>
+    <string name="beam_balanced">Баланс точности (beam 4)</string>
+    <string name="beam_fast">Макс. скорость (greedy)</string>
+    <string name="label_tinyasr_threads">Потоки CPU: %1$s</string>
+    <string name="threads_auto">Авто (производит. ядра)</string>
+
+    <!-- Настройки: модели -->
+    <string name="section_models">Локальные модели</string>
+    <string name="model_tinyasr_title">TinyASR RU/EN/UK (~36 МБ)</string>
+    <string name="model_parakeet_title">Parakeet TDT v3 (~600 МБ)</string>
+    <string name="model_status_not_installed">Статус: не установлена</string>
+    <string name="model_status_ready">Статус: готова (%.1f МБ)</string>
+    <string name="model_status_ready_simple">Статус: готова</string>
+    <string name="model_status_downloading">Загрузка %1$s… %2$d%%</string>
+    <string name="model_status_extracting">Распаковка %1$s…</string>
+    <string name="model_status_copying">Копирование… %1$d%%</string>
+    <string name="model_status_error">Ошибка: %1$s</string>
+    <string name="btn_download">Скачать</string>
+    <string name="btn_redownload">Перезагрузить</string>
+    <string name="btn_import_folder">Импорт из папки</string>
+    <string name="btn_delete_model">Удалить</string>
+    <string name="btn_downloading">Загрузка…</string>
+    <string name="model_deleted">Модель удалена</string>
+
+    <!-- Настройки: плавающая кнопка -->
+    <string name="section_bubble">Плавающая кнопка</string>
+    <string name="label_bubble_size">Размер кнопки: %1$d dp</string>
+    <string name="label_bubble_alpha">Прозрачность: %1$d%%</string>
+    <string name="label_bubble_position">Позиция по умолчанию</string>
+    <string name="pos_left">Слева</string>
+    <string name="pos_center">По центру</string>
+    <string name="pos_right">Справа</string>
+    <string name="btn_reset_position">Сбросить позицию</string>
+    <string name="switch_only_keyboard">Показывать только при открытой клавиатуре</string>
+    <string name="switch_only_gboard">Только для Gboard</string>
+    <string name="switch_auto_paste">Автовставка без предпросмотра</string>
+    <string name="switch_smart_spacing">Умный пробел перед вставкой</string>
+    <string name="switch_shrink_idle">Уменьшать кнопку в покое</string>
+
+    <!-- Настройки: темы оформления -->
+    <string name="section_appearance">Внешний вид и темы</string>
+    <string name="label_theme_mode">Режим темы</string>
+    <string name="mode_system">Системная</string>
+    <string name="mode_dark">Тёмная</string>
+    <string name="mode_light">Светлая</string>
+    <string name="label_skin">Скин оформления</string>
+    <string name="switch_custom_colors">Пользовательские цвета</string>
+    <string name="label_color_bubble_bg">Цвет кнопки (#RRGGBB)</string>
+    <string name="label_color_bubble_icon">Цвет иконки (#RRGGBB)</string>
+    <string name="label_color_accent">Акцентный цвет (#RRGGBB)</string>
+    <string name="label_color_surface">Цвет карточек (#RRGGBB)</string>
+    <string name="btn_apply_colors">Применить цвета</string>
+    <string name="msg_colors_applied">Цвета применены</string>
+    <string name="msg_theme_imported">Тема добавлена: %1$s</string>
+    <string name="btn_import_theme">Импорт JSON-темы</string>
+    <string name="themes_hint">Темы хранятся в JSON-файлах и могут добавляться без пересборки приложения.</string>
+
+    <!-- Настройки: разрешения и HyperOS -->
+    <string name="section_permissions">Разрешения и Xiaomi / HyperOS</string>
+    <string name="hyperos_hint">На Xiaomi 15 (HyperOS) включите: Автозапуск, Показ всплывающих окон в фоне, Экономия батареи → «Без ограничений».</string>
+    <string name="btn_perm_overlay">Поверх других окон</string>
+    <string name="btn_perm_accessibility">Специальные возможности</string>
+    <string name="btn_perm_battery">Игнорировать оптимизацию батареи</string>
+    <string name="btn_perm_app_info">Настройки приложения (Автозапуск)</string>
+    <string name="btn_perm_mic">Разрешение на микрофон</string>
+    <string name="perm_status_ok">Включено</string>
+    <string name="perm_status_needed">Требуется</string>
+    <string name="msg_open_settings_error">Не удалось открыть системные настройки</string>
 </resources>

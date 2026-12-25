@@ -1,6 +1,7 @@
 package com.dictee.selfhosted.service
 
 import android.Manifest
+import android.animation.ObjectAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -24,8 +27,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -33,28 +39,31 @@ import androidx.core.content.ContextCompat
 import com.dictee.selfhosted.DicteeApp
 import com.dictee.selfhosted.MainActivity
 import com.dictee.selfhosted.R
-import android.animation.ObjectAnimator
+import com.dictee.selfhosted.ext.prefs.ExtPreferences
+import com.dictee.selfhosted.ext.theme.ThemeConfig
+import com.dictee.selfhosted.ext.theme.ThemeUiHelper
+import com.dictee.selfhosted.ext.theme.parseColorHex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 
 /**
- * Service de bulle flottante (overlay global).
+ * Сервис плавающей кнопки диктовки (глобальный overlay).
  *
- * Deux gestes de dictée, comme Wispr Flow Android :
- * 1. **Appui bref (bascule)** : clic 1 = démarrage, clic 2 = arrêt + transcription.
- * 2. **Appui long (push-to-talk)** : maintenir = enregistrement, relâcher = arrêt + transcription.
+ * Поддерживает два жеста:
+ * 1. **Короткое нажатие (переключатель)**: клик 1 = старт, клик 2 = стоп + распознавание.
+ * 2. **Долгое нажатие (push-to-talk)**: удержание = запись, отпускание = стоп + распознавание.
  *
- * Après transcription, la barre `X | texte éditable | ✓` s'affiche toujours :
- * - **X** annule (aucune injection) ;
- * - **✓** insère le texte (éventuellement modifié) au curseur du champ capturé.
- *
- * Aucune injection automatique n'est effectuée.
+ * Поведение после распознавания зависит от `extPrefs.autoPasteWithoutPreview`:
+ * - `true` (по умолчанию) — текст сразу вставляется в активное поле;
+ * - `false` — открывается панель предпросмотра `X | текст | ✓`.
  */
 class FloatingBubbleService : Service() {
 
@@ -63,22 +72,20 @@ class FloatingBubbleService : Service() {
         const val NOTIFICATION_ID = 1
         const val ACTION_SHOW = "com.dictee.selfhosted.action.SHOW"
         const val ACTION_HIDE = "com.dictee.selfhosted.action.HIDE"
+        const val ACTION_REFRESH_STYLE = "com.dictee.selfhosted.action.REFRESH_STYLE"
 
-        /** Seuil (px) en-deçà duquel un geste est un appui (pas un drag).
-         *  Calculé dynamiquement via ViewConfiguration.scaledTouchSlop (voir onCreate) :
-         *  10px bruts fixes était bien trop serré (~2-3dp), un tremblement naturel du
-         *  doigt le dépassait presque systématiquement, annulant appuis ET appui long. */
+        /** Порог (px) между нажатием и перетаскиванием (обновляется из ViewConfiguration). */
         var CLICK_THRESHOLD = 24f
 
-        /** Durée maximale d'une dictée : 5 minutes. */
+        /** Максимальная длительность одной диктовки: 5 минут. */
         const val MAX_DICTATION_MS = 5 * 60 * 1000L
 
-        /** Délai d'inactivité avant que la bulle se réduise (façon Wispr Flow). */
+        /** Параметры уменьшения кнопки в состоянии покоя. */
         const val SHRINK_DELAY_MS = 2500L
         const val SHRINK_SCALE = 0.62f
         const val SHRINK_ALPHA = 0.55f
 
-        /** Marge (dp) au-dessus du clavier / du bas de l'écran. */
+        /** Отступ (dp) над клавиатурой / от края экрана. */
         const val KEYBOARD_MARGIN_DP = 16
 
         @Volatile
@@ -86,7 +93,6 @@ class FloatingBubbleService : Service() {
             private set
     }
 
-    /** États visuels de la session de dictée. */
     private enum class UiState { IDLE, RECORDING, TRANSCRIBING, PREVIEW }
 
     private val app: DicteeApp
@@ -94,30 +100,30 @@ class FloatingBubbleService : Service() {
 
     private lateinit var windowManager: WindowManager
 
-    // Bulle flottante
+    // Плавающая кнопка
     private var bubbleView: View? = null
     private var bubbleLayoutParams: WindowManager.LayoutParams? = null
 
-    // Barre de prévisualisation
+    // Панель предпросмотра
     private var previewBarView: View? = null
     private var previewBarLayoutParams: WindowManager.LayoutParams? = null
 
     @Volatile
     private var currentState = UiState.IDLE
 
-    // Durée d'enregistrement
+    // Длительность записи
     private var recordingStartTime = 0L
 
-    // Transcription en cours
+    // Распознавание и анимации
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var transcriptionJob: Job? = null
     private val eqAnimators = mutableListOf<ObjectAnimator>()
     private var ringAnimator: ObjectAnimator? = null
 
-    // Confirmation de copie quand le champ est invalide
+    // Подтверждение копирования при недоступном поле в панели предпросмотра
     private var awaitingCopyConfirmation = false
 
-    // --- Gestion des gestes (source de vérité unique) ---
+    // --- Обработка жестов ---
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isDragging = false
     private var longPressTriggered = false
@@ -129,14 +135,15 @@ class FloatingBubbleService : Service() {
     private var initialBubbleX = 0
     private var initialBubbleY = 0
 
-    // --- Position de la bulle (préservée entre les apparitions) ---
+    // --- Позиция кнопки ---
     private var userMovedBubble = false
     private var lastBubbleX = 0
     private var lastBubbleY = 0
 
-    // --- Détection du clavier (vue de mesure en bas de l'écran) ---
+    // --- Определение клавиатуры (probe-окно как fallback) ---
     private var keyboardProbeView: View? = null
     private var keyboardHeight = 0
+    private var lastProbeHeight = 0
 
     private val durationTicker = object : Runnable {
         override fun run() {
@@ -144,62 +151,74 @@ class FloatingBubbleService : Service() {
             val minutes = elapsed / 60
             val seconds = elapsed % 60
             bubbleView?.findViewById<TextView>(R.id.bubble_duration)?.text =
-                String.format(Locale.FRENCH, "%d:%02d", minutes, seconds)
+                String.format(Locale.getDefault(), "%d:%02d", minutes, seconds)
             bubbleView?.postDelayed(this, 500)
         }
     }
 
-    /** Déclenché si le doigt reste posé sans bouger pendant le délai de long press. */
     private val longPressRunnable = Runnable {
         if (currentState == UiState.IDLE && !isDragging && !pushToTalkActive) {
             longPressTriggered = true
-            // pushToTalkActive doit etre vrai AVANT startDictation() : celui-ci appelle
-            // setState(RECORDING) en interne, qui lit pushToTalkActive pour savoir s il
-            // doit afficher les boutons annuler/valider (jamais en push-to-talk). Avec
-            // l ancien ordre (pushToTalkActive = startDictation()), le flag etait encore
-            // faux au moment de setState() -> les boutons s affichaient a tort.
+            // pushToTalkActive должен быть true ДО startDictation(), чтобы setState(RECORDING)
+            // не показывал кнопки отмены/подтверждения в режиме push-to-talk.
             pushToTalkActive = true
             if (!startDictation()) pushToTalkActive = false
         }
     }
 
-    /** Arrêt automatique à la durée maximale, puis transcription. */
     private val maxDurationRunnable = Runnable {
-        Toast.makeText(this@FloatingBubbleService, "Durée maximale atteinte (5 min)", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this@FloatingBubbleService,
+            getString(R.string.msg_max_duration),
+            Toast.LENGTH_SHORT
+        ).show()
         pushToTalkActive = false
         stopDictationAndTranscribe()
     }
 
-    /** Réduit la bulle après un délai d'inactivité en IDLE (discrétion, façon Wispr Flow). */
     private var isBubbleShrunk = false
     private val shrinkRunnable = Runnable { shrinkBubble() }
 
     private fun scheduleShrink() {
         mainHandler.removeCallbacks(shrinkRunnable)
+        if (!app.extPrefs.shrinkWhenIdle) return
         mainHandler.postDelayed(shrinkRunnable, SHRINK_DELAY_MS)
     }
 
     private fun shrinkBubble() {
-        if (currentState != UiState.IDLE || isBubbleShrunk) return
+        if (!app.extPrefs.shrinkWhenIdle || currentState != UiState.IDLE || isBubbleShrunk) return
         val container = bubbleView?.findViewById<View>(R.id.mic_container) ?: return
         isBubbleShrunk = true
-        container.animate().scaleX(SHRINK_SCALE).scaleY(SHRINK_SCALE).alpha(SHRINK_ALPHA).setDuration(220).start()
+        container.animate()
+            .scaleX(SHRINK_SCALE)
+            .scaleY(SHRINK_SCALE)
+            .alpha(SHRINK_ALPHA)
+            .setDuration(220)
+            .start()
     }
 
-    /** Annule le minuteur de réduction et restaure la taille normale immédiatement. */
     private fun cancelShrinkAndExpand() {
         mainHandler.removeCallbacks(shrinkRunnable)
-        if (!isBubbleShrunk) return
+        val container = bubbleView?.findViewById<View>(R.id.mic_container)
+        if (!isBubbleShrunk) {
+            container?.scaleX = 1f
+            container?.scaleY = 1f
+            container?.alpha = 1f
+            return
+        }
         isBubbleShrunk = false
-        val container = bubbleView?.findViewById<View>(R.id.mic_container) ?: return
-        container.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180).start()
+        container?.animate()
+            ?.scaleX(1f)
+            ?.scaleY(1f)
+            ?.alpha(1f)
+            ?.setDuration(180)
+            ?.start()
     }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        // Seuil tap/drag base sur la vraie valeur systeme (~8dp), pas une constante en px bruts.
         CLICK_THRESHOLD = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
         startForegroundCompat()
         setupKeyboardProbe()
@@ -209,6 +228,7 @@ class FloatingBubbleService : Service() {
         when (intent?.action) {
             ACTION_SHOW -> showBubble()
             ACTION_HIDE -> hideBubble()
+            ACTION_REFRESH_STYLE -> refreshStyle()
         }
         return START_STICKY
     }
@@ -220,7 +240,9 @@ class FloatingBubbleService : Service() {
         mainHandler.removeCallbacks(longPressRunnable)
         mainHandler.removeCallbacks(maxDurationRunnable)
         mainHandler.removeCallbacks(shrinkRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         transcriptionJob?.cancel()
+        serviceScope.cancel()
         RecordingService.cancelRecording(this)
         removeBubble()
         removePreviewBar()
@@ -229,18 +251,16 @@ class FloatingBubbleService : Service() {
     }
 
     private fun startForegroundCompat() {
-        // Foreground « normal » : le type microphone n'est activé que pendant
-        // l'enregistrement, via le service dédié RecordingService.
         startForeground(NOTIFICATION_ID, buildNotification())
     }
 
     private fun buildNotification(): Notification {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Yoice",
+            getString(R.string.notif_bubble_channel),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Service de bulle flottante"
+            description = getString(R.string.notif_bubble_channel_desc)
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(channel)
@@ -252,8 +272,8 @@ class FloatingBubbleService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Yoice")
-            .setContentText("Bulle flottante active")
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.notif_bubble_text))
             .setSmallIcon(R.drawable.ic_launcher_glyph)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -261,17 +281,211 @@ class FloatingBubbleService : Service() {
     }
 
     // ---------------------------------------------------------------------
-    //  Affichage / masquage de la bulle
+    //  Темизация и динамический стиль
     // ---------------------------------------------------------------------
 
-    /** Affiche la bulle (sans effet si déjà visible). */
+    private fun resolveActiveTheme(): ThemeConfig {
+        return app.themeRegistry.resolveActiveTheme(app.extPrefs, ThemeUiHelper.isSystemDark(this))
+    }
+
+    private fun bubbleAlphaFloat(): Float {
+        val percent = app.extPrefs.bubbleAlphaPercent.coerceIn(
+            ExtPreferences.MIN_BUBBLE_ALPHA_PERCENT,
+            ExtPreferences.MAX_BUBBLE_ALPHA_PERCENT
+        )
+        return percent / 100f
+    }
+
+    /** Немедленно обновляет тему, размер, прозрачность и поведение кнопки и предпросмотра. */
+    fun refreshStyle() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { refreshStyle() }
+            return
+        }
+
+        val theme = resolveActiveTheme()
+        userMovedBubble = isCustomPositionSaved()
+
+        bubbleView?.let { view ->
+            view.animate().cancel()
+            view.alpha = bubbleAlphaFloat()
+            applyBubbleSizeAndTheme(view, theme)
+            updateBubbleVisuals()
+            bubbleLayoutParams?.let { lp ->
+                if (userMovedBubble) {
+                    lp.x = app.extPrefs.bubbleCustomX
+                    lp.y = app.extPrefs.bubbleCustomY
+                    clampBubblePosition(lp, reserveForButtons = shouldShowQuickActions())
+                    safeUpdateViewLayout(view, lp)
+                    lastBubbleX = lp.x
+                    lastBubbleY = lp.y
+                } else {
+                    positionBubbleAboveKeyboard()
+                }
+            }
+        }
+
+        previewBarView?.let { preview ->
+            applyPreviewTheme(preview, theme)
+        }
+
+        if (!app.extPrefs.shrinkWhenIdle) {
+            cancelShrinkAndExpand()
+        } else if (currentState == UiState.IDLE && bubbleView != null && !isBubbleShrunk) {
+            scheduleShrink()
+        }
+    }
+
+    private fun applyBubbleSizeAndTheme(view: View, theme: ThemeConfig) {
+        val sizeDp = app.extPrefs.bubbleSizeDp
+        val sizePx = ThemeUiHelper.dpToPx(this, sizeDp.toFloat())
+        val container = view.findViewById<View>(R.id.mic_container)
+        val mic = view.findViewById<ImageView>(R.id.bubble_mic)
+        val ring = view.findViewById<ImageView>(R.id.bubble_ring)
+        val progress = view.findViewById<ProgressBar>(R.id.bubble_progress)
+        val duration = view.findViewById<TextView>(R.id.bubble_duration)
+        val cancelBtn = view.findViewById<ImageButton>(R.id.bubble_cancel)
+        val confirmBtn = view.findViewById<ImageButton>(R.id.bubble_confirm)
+
+        container?.layoutParams?.let { lp ->
+            if (lp.width != sizePx || lp.height != sizePx) {
+                lp.width = sizePx
+                lp.height = sizePx
+                container.layoutParams = lp
+            }
+        }
+
+        mic?.let {
+            val padPx = ThemeUiHelper.dpToPx(this, sizeDp * 0.25f)
+            it.setPadding(padPx, padPx, padPx, padPx)
+            val idleIconColor = parseColorHex(theme.colors.bubbleIdleIcon, Color.WHITE)
+            ThemeUiHelper.applyIconTint(it, idleIconColor)
+        }
+
+        val recordingIconColor = parseColorHex(theme.colors.bubbleRecordingIcon, Color.WHITE)
+        val ringColor = parseColorHex(theme.colors.bubbleRing, Color.RED)
+        val actionBg = parseColorHex(theme.colors.actionBg, Color.DKGRAY)
+        val actionIcon = parseColorHex(theme.colors.actionIcon, Color.WHITE)
+        val strokeColor = parseColorHex(theme.colors.stroke, Color.GRAY)
+        val accentColor = parseColorHex(theme.colors.accent, Color.BLUE)
+        val onAccentColor = parseColorHex(theme.colors.onAccent, Color.WHITE)
+
+        ring?.let { ThemeUiHelper.applyIconTint(it, ringColor) }
+
+        val eqBarIds = listOf(R.id.eq_bar_1, R.id.eq_bar_2, R.id.eq_bar_3, R.id.eq_bar_4, R.id.eq_bar_5)
+        val eqTint = ColorStateList.valueOf(recordingIconColor)
+        eqBarIds.forEach { id ->
+            view.findViewById<View>(id)?.backgroundTintList = eqTint
+        }
+
+        progress?.let {
+            val progSizePx = ThemeUiHelper.dpToPx(this, (sizeDp * 0.5f).coerceAtLeast(18f))
+            it.layoutParams?.let { lp ->
+                if (lp.width != progSizePx || lp.height != progSizePx) {
+                    lp.width = progSizePx
+                    lp.height = progSizePx
+                    it.layoutParams = lp
+                }
+            }
+            it.indeterminateTintList = ColorStateList.valueOf(recordingIconColor)
+        }
+
+        duration?.setTextColor(recordingIconColor)
+
+        cancelBtn?.let {
+            it.background = ThemeUiHelper.createCircleDrawable(this, actionBg, strokeColor, 1f)
+            ThemeUiHelper.applyIconTint(it, actionIcon)
+        }
+
+        confirmBtn?.let {
+            it.background = ThemeUiHelper.createCircleDrawable(this, accentColor, null, 0f)
+            ThemeUiHelper.applyIconTint(it, onAccentColor)
+        }
+    }
+
+    private fun applyPreviewTheme(view: View, theme: ThemeConfig) {
+        val root = view.findViewById<View>(R.id.preview_bar_root) ?: view
+        root.background = ThemeUiHelper.createCardDrawable(this, theme, elevated = true)
+
+        val textPrimary = parseColorHex(theme.colors.textPrimary, Color.WHITE)
+        val textSecondary = parseColorHex(theme.colors.textSecondary, Color.LTGRAY)
+        val actionIcon = parseColorHex(theme.colors.actionIcon, textPrimary)
+        val accent = parseColorHex(theme.colors.accent, textPrimary)
+
+        view.findViewById<EditText>(R.id.preview_text)?.let { edit ->
+            edit.setTextColor(textPrimary)
+            edit.setHintTextColor(textSecondary)
+        }
+        view.findViewById<ImageView>(R.id.preview_cancel)?.let {
+            ThemeUiHelper.applyIconTint(it, actionIcon)
+        }
+        view.findViewById<ImageView>(R.id.preview_confirm)?.let {
+            ThemeUiHelper.applyIconTint(it, accent)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    //  Показ / скрытие кнопки и позиция относительно клавиатуры
+    // ---------------------------------------------------------------------
+
+    private fun isCustomPositionSaved(): Boolean {
+        return app.extPrefs.bubblePositionPreset == "custom" &&
+            app.extPrefs.bubbleCustomX >= 0 &&
+            app.extPrefs.bubbleCustomY >= 0
+    }
+
+    private fun computePresetX(preset: String): Int {
+        val screenWidth = resources.displayMetrics.widthPixels
+        val sizePx = ThemeUiHelper.dpToPx(this, app.extPrefs.bubbleSizeDp.toFloat())
+        val margin = ThemeUiHelper.dpToPx(this, KEYBOARD_MARGIN_DP.toFloat())
+        return when (preset) {
+            "left" -> margin
+            "center" -> ((screenWidth - sizePx) / 2).coerceAtLeast(0)
+            "right" -> (screenWidth - sizePx - margin).coerceAtLeast(0)
+            else -> (screenWidth - sizePx - margin).coerceAtLeast(0)
+        }
+    }
+
+    /** Получает обновления видимости и высоты клавиатуры от [DictationAccessibilityService]. */
+    fun onKeyboardStateChanged(isVisible: Boolean, heightPx: Int) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { onKeyboardStateChanged(isVisible, heightPx) }
+            return
+        }
+
+        if (heightPx > 0) {
+            keyboardHeight = heightPx
+        }
+
+        if (app.extPrefs.showOnlyWithKeyboard) {
+            if (!isVisible && currentState == UiState.IDLE) {
+                hideBubble()
+                return
+            }
+            if (isVisible && bubbleView != null && !userMovedBubble) {
+                positionBubbleAboveKeyboard()
+            }
+        } else if (isVisible && bubbleView != null && !userMovedBubble) {
+            positionBubbleAboveKeyboard()
+        }
+
+        if (isVisible && previewBarView != null) {
+            repositionPreviewBarAboveKeyboard()
+        }
+    }
+
+    /** Показывает кнопку (без эффекта, если уже отображается). */
     fun showBubble() {
         if (bubbleView != null) return
 
         val view = themedInflater().inflate(R.layout.bubble_layout, null)
         bubbleView = view
 
-        val margin = (KEYBOARD_MARGIN_DP * resources.displayMetrics.density).toInt()
+        val theme = resolveActiveTheme()
+        applyBubbleSizeAndTheme(view, theme)
+
+        userMovedBubble = isCustomPositionSaved()
+        val margin = ThemeUiHelper.dpToPx(this, KEYBOARD_MARGIN_DP.toFloat())
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -282,20 +496,19 @@ class FloatingBubbleService : Service() {
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.START
             if (userMovedBubble) {
-                x = lastBubbleX
-                y = lastBubbleY
+                x = app.extPrefs.bubbleCustomX
+                y = app.extPrefs.bubbleCustomY
             } else {
-                x = margin
+                x = computePresetX(app.extPrefs.bubblePositionPreset)
                 y = keyboardHeight + margin
             }
         }
         clampBubblePosition(lp)
+        lastBubbleX = lp.x
+        lastBubbleY = lp.y
         bubbleLayoutParams = lp
 
         view.alpha = 0f
-        // Une seule source de vérité pour les gestes : le OnTouchListener,
-        // attaché au cercle du micro (pas à la racine, qui contient aussi
-        // les boutons annuler/valider affichés pendant l enregistrement).
         view.findViewById<View>(R.id.mic_container).setOnTouchListener(bubbleTouchListener)
         view.findViewById<View>(R.id.bubble_cancel).setOnClickListener { cancelActiveRecording() }
         view.findViewById<View>(R.id.bubble_confirm).setOnClickListener {
@@ -305,62 +518,76 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        windowManager.addView(view, lp)
-        view.animate().alpha(1f).setDuration(200).start()
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            bubbleView = null
+            return
+        }
+        try {
+            windowManager.addView(view, lp)
+        } catch (_: Exception) {
+            bubbleView = null
+            bubbleLayoutParams = null
+            return
+        }
+        view.animate().alpha(bubbleAlphaFloat()).setDuration(200).start()
         updateBubbleVisuals()
         isBubbleShrunk = false
         if (currentState == UiState.IDLE) scheduleShrink()
     }
 
-    /** Masque la bulle (ignoré pendant une dictée en cours). */
+    /** Скрывает кнопку (игнорируется во время активной диктовки). */
     fun hideBubble() {
         if (currentState != UiState.IDLE) return
         removeBubble()
     }
 
     private fun removeBubble() {
-        bubbleView?.let { windowManager.removeView(it) }
+        mainHandler.removeCallbacks(shrinkRunnable)
+        bubbleView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
         bubbleView = null
         bubbleLayoutParams = null
+        isBubbleShrunk = false
         stopDurationTicker()
     }
 
-    /**
-     * Largeur max possible de la rangee bulle : cercle micro + les 2 boutons
-     * annuler/valider avec leurs marges (meme si masques actuellement). On clamp
-     * sur cette largeur max (pas la largeur mesuree du moment) pour garantir que
-     * la bulle ne deborde jamais de l ecran meme quand les boutons apparaissent
-     * pendant l enregistrement (mode bascule).
-     */
-    private fun maxBubbleRowWidthPx(): Int {
-        val d = resources.displayMetrics.density
-        return ((64 + 8 + 40 + 8 + 40) * d).toInt()
+    private fun shouldShowQuickActions(): Boolean {
+        return currentState == UiState.RECORDING && !pushToTalkActive
     }
 
-    /**
-     * Empeche la bulle de sortir de l ecran (a droite/gauche/haut/bas).
-     * [reserveForButtons] : true pour reserver la place des boutons annuler/valider
-     * meme masques (utilise quand on est sur le point de les afficher) ; false pour
-     * clamp sur la largeur reellement affichee (drag normal, boutons caches).
-     */
+    private fun maxBubbleRowWidthPx(): Int {
+        val sizeDp = app.extPrefs.bubbleSizeDp
+        return ThemeUiHelper.dpToPx(this, (sizeDp + 8 + 38 + 8 + 38).toFloat())
+    }
+
     private fun clampBubblePosition(lp: WindowManager.LayoutParams, reserveForButtons: Boolean = false) {
-        val density = resources.displayMetrics.density
-        val bubbleHeight = (64 * density).toInt()
+        val sizePx = ThemeUiHelper.dpToPx(this, app.extPrefs.bubbleSizeDp.toFloat())
         val screenWidth = resources.displayMetrics.widthPixels
         val screenHeight = resources.displayMetrics.heightPixels
-        val currentWidth = bubbleView?.width?.takeIf { it > 0 } ?: (64 * density).toInt()
+        val currentWidth = bubbleView?.width?.takeIf { it > 0 } ?: sizePx
         val reservedWidth = if (reserveForButtons) maxBubbleRowWidthPx() else currentWidth
         val maxX = (screenWidth - reservedWidth).coerceAtLeast(0)
-        val maxY = (screenHeight - bubbleHeight).coerceAtLeast(0)
+        val maxY = (screenHeight - sizePx).coerceAtLeast(0)
         lp.x = lp.x.coerceIn(0, maxX)
         lp.y = lp.y.coerceIn(0, maxY)
     }
 
+    private fun safeUpdateViewLayout(view: View, lp: WindowManager.LayoutParams) {
+        try {
+            windowManager.updateViewLayout(view, lp)
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
     // ---------------------------------------------------------------------
-    //  Gestes (appui bref / appui long / drag)
+    //  Жесты (короткий тап / долгое нажатие / перетаскивание)
     // ---------------------------------------------------------------------
 
-    private val bubbleTouchListener = View.OnTouchListener { view, event ->
+    private val bubbleTouchListener = View.OnTouchListener { _, event ->
         val lp = bubbleLayoutParams ?: return@OnTouchListener false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -380,21 +607,20 @@ class FloatingBubbleService : Service() {
             }
 
             MotionEvent.ACTION_MOVE -> {
-                val dx = Math.abs(event.rawX - initialTouchX)
-                val dy = Math.abs(event.rawY - initialTouchY)
+                val dx = abs(event.rawX - initialTouchX)
+                val dy = abs(event.rawY - initialTouchY)
                 if (dx > CLICK_THRESHOLD || dy > CLICK_THRESHOLD) {
-                    // Le geste devient un drag : on annule le long press.
                     if (!pushToTalkActive && !isDragging) {
                         mainHandler.removeCallbacks(longPressRunnable)
                         isDragging = true
                     }
                 }
                 if (isDragging && !pushToTalkActive) {
-                    // Avec gravity BOTTOM, y est la distance depuis le bas : signe inversé.
+                    // При gravity BOTTOM координата y отсчитывается снизу вверх.
                     lp.x = initialBubbleX + (event.rawX - initialTouchX).toInt()
                     lp.y = initialBubbleY - (event.rawY - initialTouchY).toInt()
                     clampBubblePosition(lp)
-                    windowManager.updateViewLayout(bubbleView, lp)
+                    bubbleView?.let { safeUpdateViewLayout(it, lp) }
                     lastBubbleX = lp.x
                     lastBubbleY = lp.y
                     userMovedBubble = true
@@ -406,33 +632,28 @@ class FloatingBubbleService : Service() {
                 mainHandler.removeCallbacks(longPressRunnable)
                 when {
                     isDragging -> {
-                        // Drag : aucun déclenchement.
+                        saveCustomBubblePosition(lp.x, lp.y)
                     }
                     longPressTriggered -> {
-                        // Appui long : on arrête et on transcrit au relâchement.
                         if (pushToTalkActive) {
                             pushToTalkActive = false
                             stopDictationAndTranscribe()
                         }
-                        // Si le démarrage a échoué (pushToTalkActive == false), on ne fait rien.
                     }
                     else -> {
-                        // Appui bref : comportement bascule selon l'état.
                         handleShortTap()
                     }
                 }
                 isDragging = false
-                // Un drag (ou tout geste qui ne change pas d'etat, ex: tap pendant TRANSCRIBING
-                // qui annule vers IDLE) ne passe pas forcement par setState() -> sans ce filet,
-                // le minuteur de reduction restait annule indefiniment apres un simple glissement
-                // (cause probable du "rétrécissement qui ne marche pas toujours").
                 if (currentState == UiState.IDLE) scheduleShrink()
                 true
             }
 
             MotionEvent.ACTION_CANCEL -> {
                 mainHandler.removeCallbacks(longPressRunnable)
-                // Geste annulé par le système : on arrête proprement un éventuel push-to-talk.
+                if (isDragging) {
+                    saveCustomBubblePosition(lp.x, lp.y)
+                }
                 if (pushToTalkActive) {
                     pushToTalkActive = false
                     stopDictationAndTranscribe()
@@ -446,7 +667,15 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    /** Appui bref : mode bascule. */
+    private fun saveCustomBubblePosition(x: Int, y: Int) {
+        lastBubbleX = x
+        lastBubbleY = y
+        userMovedBubble = true
+        app.extPrefs.bubbleCustomX = x
+        app.extPrefs.bubbleCustomY = y
+        app.extPrefs.bubblePositionPreset = "custom"
+    }
+
     private fun handleShortTap() {
         when (currentState) {
             UiState.IDLE -> startDictation()
@@ -454,37 +683,28 @@ class FloatingBubbleService : Service() {
                 if (!pushToTalkActive) stopDictationAndTranscribe()
             }
             UiState.TRANSCRIBING -> cancelActiveTranscription()
-            UiState.PREVIEW -> { /* géré par la barre de prévisualisation */ }
+            UiState.PREVIEW -> { /* обрабатывается панелью предпросмотра */ }
         }
     }
 
     // ---------------------------------------------------------------------
-    //  Cycle de vie de la dictée
+    //  Жизненный цикл диктовки
     // ---------------------------------------------------------------------
 
-    /**
-     * Démarre une dictée : capture le champ cible, vérifie la permission micro
-     * puis lance le service d'enregistrement.
-     *
-     * @return `true` si l'enregistrement a démarré, `false` sinon.
-     */
     private fun startDictation(): Boolean {
-        // Capture le champ texte cible AVANT de démarrer l'enregistrement.
         val captured = DictationAccessibilityService.instance?.captureFocusedField() == true
         if (!captured) {
-            Toast.makeText(this, "Aucun champ texte éditable disponible", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.msg_no_editable_field), Toast.LENGTH_SHORT).show()
             return false
         }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            Toast.makeText(this, "Permission micro manquante", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.msg_mic_permission_missing), Toast.LENGTH_SHORT).show()
             return false
         }
 
-        // Démarre le service d'enregistrement (foreground de type microphone) :
-        // c'est lui qui lance le micro après s'être déclaré en premier plan.
         RecordingService.startRecording(this)
 
         recordingStartTime = SystemClock.elapsedRealtime()
@@ -493,7 +713,6 @@ class FloatingBubbleService : Service() {
         setState(UiState.RECORDING)
         startDurationTicker()
 
-        // Durée maximale de dictée.
         mainHandler.removeCallbacks(maxDurationRunnable)
         mainHandler.postDelayed(maxDurationRunnable, MAX_DICTATION_MS)
         return true
@@ -503,9 +722,6 @@ class FloatingBubbleService : Service() {
         stopDurationTicker()
         mainHandler.removeCallbacks(maxDurationRunnable)
 
-        // Course possible : un appui très bref peut arrêter avant que le micro ait
-        // réellement démarré (RecordingService démarre de façon asynchrone).
-        // On réessaie une seule fois après un court délai.
         if (!RecordingService.isRecordingStarted && !stopRetried) {
             stopRetried = true
             mainHandler.postDelayed({ stopDictationAndTranscribe() }, 150)
@@ -515,7 +731,7 @@ class FloatingBubbleService : Service() {
 
         val samples = RecordingService.stopRecording(this)
         if (samples == null) {
-            Toast.makeText(this, "Aucun son enregistré", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.msg_no_audio), Toast.LENGTH_SHORT).show()
             setState(UiState.IDLE)
             return
         }
@@ -525,75 +741,88 @@ class FloatingBubbleService : Service() {
     private fun startTranscription(samples: ShortArray) {
         setState(UiState.TRANSCRIBING)
 
-        val recognizer = app.getOrCreateRecognizer()
-        if (recognizer == null) {
-            Toast.makeText(this, "Modèle vocal non téléchargé — ouvre l'app pour le télécharger", Toast.LENGTH_LONG).show()
-            setState(UiState.IDLE)
-            return
-        }
-
+        var enteredPreview = false
         transcriptionJob = serviceScope.launch {
             try {
-                // transcribe() est bloquant (CPU) : hors du thread principal, comme
-                // asyncio.to_thread côté serveur avant.
-                val text = withContext(Dispatchers.Default) { recognizer.transcribe(samples) }
-                injectTranscribedText(text.orEmpty())
+                // Lazy-init + transcribe off the main thread so model loading never causes ANR.
+                val text = withContext(Dispatchers.Default) {
+                    val recognizer = app.getOrCreateActiveRecognizer() ?: return@withContext null
+                    recognizer.transcribe(samples)
+                }
+                if (text == null && !app.isActiveEngineModelReady()) {
+                    Toast.makeText(
+                        this@FloatingBubbleService,
+                        getString(R.string.msg_model_not_ready),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@launch
+                }
+                val finalText = text.orEmpty()
+                if (finalText.isBlank()) {
+                    return@launch
+                }
+                if (app.extPrefs.autoPasteWithoutPreview) {
+                    injectTranscribedText(finalText)
+                } else {
+                    enteredPreview = true
+                    setState(UiState.PREVIEW)
+                    showPreviewBar(finalText)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(this@FloatingBubbleService, "Erreur de transcription : ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this@FloatingBubbleService,
+                    getString(R.string.msg_transcription_error, e.message ?: ""),
+                    Toast.LENGTH_LONG
+                ).show()
             } finally {
-                setState(UiState.IDLE)
+                if (!enteredPreview) {
+                    setState(UiState.IDLE)
+                }
                 transcriptionJob = null
             }
         }
     }
 
-    /**
-     * Colle directement le texte transcrit au curseur du champ capturé, sans étape
-     * de confirmation manuelle (comportement Wispr Flow : on valide en relâchant/
-     * en appuyant sur ✓ pendant l enregistrement, pas après coup dans une barre à part).
-     */
     private fun injectTranscribedText(text: String) {
-        if (text.isBlank()) {
-            // Silencieux : pas de toast quand start/stop est déclenché sans rien dire.
-            return
-        }
+        if (text.isBlank()) return
         app.historyRepository.append(text)
         val service = DictationAccessibilityService.instance
         if (service == null) {
-            Toast.makeText(this, "Service d'accessibilité non activé", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.msg_accessibility_disabled), Toast.LENGTH_SHORT).show()
             return
         }
         when (service.injectTextAtCursor(text)) {
-            InjectionResult.SUCCESS -> { /* silencieux : le texte est déjà dans le champ */ }
+            InjectionResult.SUCCESS -> { /* текст уже вставлен в поле */ }
             InjectionResult.FIELD_INVALID, InjectionResult.FAILED -> {
                 copyTextToClipboard(text)
-                Toast.makeText(this, "Champ indisponible — texte copié dans le presse-papiers", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, getString(R.string.msg_copied_fallback), Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    /** Annulation pendant la transcription (appui bref) : aucune injection. */
     private fun cancelActiveTranscription() {
         mainHandler.removeCallbacks(maxDurationRunnable)
         transcriptionJob?.cancel()
         transcriptionJob = null
         setState(UiState.IDLE)
-        Toast.makeText(this, "Transcription annulée", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.msg_transcription_cancelled), Toast.LENGTH_SHORT).show()
     }
 
     // ---------------------------------------------------------------------
-    //  Barre de prévisualisation (X | texte | ✓)
+    //  Панель предпросмотра (X | текст | ✓)
     // ---------------------------------------------------------------------
 
     private fun showPreviewBar(text: String) {
+        val theme = resolveActiveTheme()
         if (previewBarView == null) {
             val view = themedInflater().inflate(R.layout.preview_bar_layout, null)
             previewBarView = view
 
             view.findViewById<View>(R.id.preview_cancel).setOnClickListener { onPreviewCancel() }
             view.findViewById<View>(R.id.preview_confirm).setOnClickListener { onPreviewConfirm() }
+            applyPreviewTheme(view, theme)
 
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -603,14 +832,25 @@ class FloatingBubbleService : Service() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = keyboardHeight + (8 * resources.displayMetrics.density).toInt()
+                y = keyboardHeight + ThemeUiHelper.dpToPx(this@FloatingBubbleService, 8f)
                 horizontalMargin = 0.05f
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             }
             previewBarLayoutParams = lp
-            windowManager.addView(view, lp)
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                previewBarView = null
+                previewBarLayoutParams = null
+                return
+            }
+            try {
+                windowManager.addView(view, lp)
+            } catch (_: Exception) {
+                previewBarView = null
+                previewBarLayoutParams = null
+                return
+            }
         } else {
-            // Barre déjà affichée (nouvelle transcription) : recale au cas où le clavier a changé.
+            previewBarView?.let { applyPreviewTheme(it, theme) }
             repositionPreviewBarAboveKeyboard()
         }
 
@@ -619,7 +859,6 @@ class FloatingBubbleService : Service() {
         edit?.setSelection(text.length)
         edit?.requestFocus()
 
-        // Affiche le clavier virtuel pour permettre l'édition avant validation.
         previewBarView?.postDelayed({
             edit?.let {
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -634,14 +873,16 @@ class FloatingBubbleService : Service() {
             view.findViewById<EditText>(R.id.preview_text)?.let { edit ->
                 imm.hideSoftInputFromWindow(edit.windowToken, 0)
             }
-            windowManager.removeView(view)
+            try {
+                windowManager.removeView(view)
+            } catch (_: IllegalArgumentException) {
+            }
         }
         previewBarView = null
         previewBarLayoutParams = null
     }
 
     private fun onPreviewCancel() {
-        // Annule immédiatement une éventuelle transcription encore en cours.
         transcriptionJob?.cancel()
         transcriptionJob = null
         awaitingCopyConfirmation = false
@@ -660,46 +901,43 @@ class FloatingBubbleService : Service() {
 
         val service = DictationAccessibilityService.instance
         if (service == null) {
-            Toast.makeText(this, "Service d'accessibilité non activé", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.msg_accessibility_disabled), Toast.LENGTH_SHORT).show()
             return
         }
 
         when (service.injectTextAtCursor(text)) {
             InjectionResult.SUCCESS -> {
+                app.historyRepository.append(text)
                 removePreviewBar()
                 awaitingCopyConfirmation = false
                 setState(UiState.IDLE)
             }
             InjectionResult.FIELD_INVALID -> {
                 if (awaitingCopyConfirmation) {
-                    // Second appui sur ✓ : l'utilisateur demande explicitement la copie.
+                    app.historyRepository.append(text)
                     copyTextToClipboard(text)
                     removePreviewBar()
                     awaitingCopyConfirmation = false
                     setState(UiState.IDLE)
-                    Toast.makeText(this, "Texte copié dans le presse-papiers", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.msg_copied_clipboard), Toast.LENGTH_SHORT).show()
                 } else {
                     awaitingCopyConfirmation = true
-                    Toast.makeText(
-                        this,
-                        "Champ indisponible — appuyez à nouveau sur ✓ pour copier le texte",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(this, getString(R.string.msg_confirm_copy_again), Toast.LENGTH_LONG).show()
                 }
             }
             InjectionResult.FAILED -> {
-                Toast.makeText(this, "Insertion impossible dans ce champ", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.msg_insert_failed), Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     private fun copyTextToClipboard(text: String) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("dictée", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
     }
 
     // ---------------------------------------------------------------------
-    //  État visuel
+    //  Визуальное состояние и анимации
     // ---------------------------------------------------------------------
 
     private fun setState(state: UiState) {
@@ -716,24 +954,24 @@ class FloatingBubbleService : Service() {
     }
 
     private fun updateBubbleVisuals() {
-        val container = bubbleView?.findViewById<View>(R.id.mic_container) ?: return
-        val mic = bubbleView?.findViewById<View>(R.id.bubble_mic) ?: return
-        val equalizer = bubbleView?.findViewById<View>(R.id.bubble_equalizer)
-        val ring = bubbleView?.findViewById<View>(R.id.bubble_ring)
-        val progress = bubbleView?.findViewById<ProgressBar>(R.id.bubble_progress)
-        val duration = bubbleView?.findViewById<TextView>(R.id.bubble_duration)
-        val cancelBtn = bubbleView?.findViewById<View>(R.id.bubble_cancel)
-        val confirmBtn = bubbleView?.findViewById<View>(R.id.bubble_confirm)
+        val view = bubbleView ?: return
+        val container = view.findViewById<View>(R.id.mic_container) ?: return
+        val mic = view.findViewById<View>(R.id.bubble_mic) ?: return
+        val equalizer = view.findViewById<View>(R.id.bubble_equalizer)
+        val ring = view.findViewById<View>(R.id.bubble_ring)
+        val progress = view.findViewById<ProgressBar>(R.id.bubble_progress)
+        val duration = view.findViewById<TextView>(R.id.bubble_duration)
+        val cancelBtn = view.findViewById<View>(R.id.bubble_cancel)
+        val confirmBtn = view.findViewById<View>(R.id.bubble_confirm)
 
-        // Boutons annuler/valider : uniquement en enregistrement mode bascule
-        // (en push-to-talk le doigt maintient déjà la bulle, un tap séparé n est pas possible).
-        val showQuickActions = currentState == UiState.RECORDING && !pushToTalkActive
+        val theme = resolveActiveTheme()
+        val showQuickActions = shouldShowQuickActions()
         cancelBtn?.visibility = if (showQuickActions) View.VISIBLE else View.GONE
         confirmBtn?.visibility = if (showQuickActions) View.VISIBLE else View.GONE
 
         when (currentState) {
             UiState.IDLE, UiState.PREVIEW -> {
-                container.setBackgroundResource(R.drawable.bg_bubble_idle)
+                container.background = ThemeUiHelper.createBubbleDrawable(this, theme, isRecording = false)
                 mic.visibility = View.VISIBLE
                 equalizer?.visibility = View.GONE
                 ring?.visibility = View.GONE
@@ -743,7 +981,7 @@ class FloatingBubbleService : Service() {
                 stopRingAnimation()
             }
             UiState.RECORDING -> {
-                container.setBackgroundResource(R.drawable.bg_bubble_recording)
+                container.background = ThemeUiHelper.createBubbleDrawable(this, theme, isRecording = true)
                 mic.visibility = View.GONE
                 equalizer?.visibility = View.VISIBLE
                 ring?.visibility = View.VISIBLE
@@ -753,6 +991,7 @@ class FloatingBubbleService : Service() {
                 startRingAnimation()
             }
             UiState.TRANSCRIBING -> {
+                container.background = ThemeUiHelper.createBubbleDrawable(this, theme, isRecording = true)
                 mic.visibility = View.GONE
                 equalizer?.visibility = View.GONE
                 ring?.visibility = View.GONE
@@ -763,25 +1002,24 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        // La visibilité annuler/valider change la largeur de la fenêtre (WRAP_CONTENT) :
-        // on force un relayout pour que la fenêtre overlay se redimensionne réellement,
-        // en reclampant d abord pour ne jamais déborder de l écran.
-        bubbleView?.let { v ->
-            bubbleLayoutParams?.let { lp ->
+        bubbleLayoutParams?.let { lp ->
+            if (showQuickActions) {
                 clampBubblePosition(lp, reserveForButtons = true)
-                windowManager.updateViewLayout(v, lp)
-                lastBubbleX = lp.x
-                lastBubbleY = lp.y
+            } else if (!userMovedBubble) {
+                lp.x = computePresetX(app.extPrefs.bubblePositionPreset)
+                clampBubblePosition(lp, reserveForButtons = false)
+            } else if (isCustomPositionSaved()) {
+                lp.x = app.extPrefs.bubbleCustomX
+                clampBubblePosition(lp, reserveForButtons = false)
+            } else {
+                clampBubblePosition(lp, reserveForButtons = false)
             }
+            safeUpdateViewLayout(view, lp)
+            lastBubbleX = lp.x
+            lastBubbleY = lp.y
         }
     }
 
-    /**
-     * Anime les 5 barres de l equaliseur pendant l enregistrement (facon Wispr Flow),
-     * chacune avec une duree/amplitude legerement differente pour un effet naturel.
-     * Reste dans les bornes fixes du cercle (pas de scale du cercle lui-meme) :
-     * evite le rognage qu'on avait avec l'ancienne pulsation du micro.
-     */
     private fun startEqualizerAnimation() {
         if (eqAnimators.isNotEmpty()) return
         val barIds = listOf(R.id.eq_bar_1, R.id.eq_bar_2, R.id.eq_bar_3, R.id.eq_bar_4, R.id.eq_bar_5)
@@ -793,14 +1031,13 @@ class FloatingBubbleService : Service() {
                 duration = durations[i]
                 repeatMode = ObjectAnimator.REVERSE
                 repeatCount = ObjectAnimator.INFINITE
-                startDelay = (i * 60L)
+                startDelay = i * 60L
                 start()
             }
             eqAnimators.add(anim)
         }
     }
 
-    /** Anneau violet qui tourne dans le sens des aiguilles d'une montre pendant l'enregistrement. */
     private fun startRingAnimation() {
         if (ringAnimator != null) return
         val ring = bubbleView?.findViewById<View>(R.id.bubble_ring) ?: return
@@ -808,7 +1045,7 @@ class FloatingBubbleService : Service() {
             duration = 1400
             repeatMode = ObjectAnimator.RESTART
             repeatCount = ObjectAnimator.INFINITE
-            interpolator = android.view.animation.LinearInterpolator()
+            interpolator = LinearInterpolator()
             start()
         }
     }
@@ -827,7 +1064,6 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    /** Annule l enregistrement en cours (mode bascule) sans transcrire. */
     private fun cancelActiveRecording() {
         if (currentState != UiState.RECORDING) return
         mainHandler.removeCallbacks(maxDurationRunnable)
@@ -835,7 +1071,6 @@ class FloatingBubbleService : Service() {
         pushToTalkActive = false
         RecordingService.cancelRecording(this)
         setState(UiState.IDLE)
-        // Silencieux volontairement : Yoann ne veut pas de toast a chaque annulation.
     }
 
     private fun startDurationTicker() {
@@ -847,12 +1082,6 @@ class FloatingBubbleService : Service() {
         bubbleView?.removeCallbacks(durationTicker)
     }
 
-    /**
-     * LayoutInflater lie au theme de l app (ContextThemeWrapper), pas au Service brut.
-     * Sans ca, les attributs de theme comme ?attr/selectableItemBackgroundBorderless
-     * (utilise dans preview_bar_layout.xml) ne se resolvent pas et l inflation leve
-     * une InflateException — c etait la cause de la barre de previsualisation invisible.
-     */
     private fun themedInflater(): LayoutInflater {
         val themedContext = ContextThemeWrapper(this, R.style.Theme_DicteeVocale)
         return LayoutInflater.from(themedContext)
@@ -867,14 +1096,9 @@ class FloatingBubbleService : Service() {
         }
 
     // ---------------------------------------------------------------------
-    //  Détection du clavier (best effort)
+    //  Определение клавиатуры (fallback probe-окно)
     // ---------------------------------------------------------------------
 
-    /**
-     * Vue de mesure (1 px) ancrée en bas de l'écran. Quand le clavier s'ouvre,
-     * cette fenêtre est redimensionnée (SOFT_INPUT_ADJUST_RESIZE) et on en déduit
-     * la hauteur du clavier pour positionner la bulle au-dessus.
-     */
     private fun setupKeyboardProbe() {
         val probe = View(this)
         val params = WindowManager.LayoutParams(
@@ -893,45 +1117,56 @@ class FloatingBubbleService : Service() {
             val location = IntArray(2)
             probe.getLocationOnScreen(location)
             val screenH = resources.displayMetrics.heightPixels
-            keyboardHeight = (screenH - location[1]).coerceAtLeast(0)
+            val probeHeight = (screenH - location[1]).coerceAtLeast(0)
+            if (probeHeight != lastProbeHeight) {
+                lastProbeHeight = probeHeight
+                keyboardHeight = probeHeight
 
-            // Repositionne la bulle au-dessus du clavier tant que l'utilisateur
-            // ne l'a pas déplacée manuellement.
-            if (!userMovedBubble && bubbleView != null && currentState == UiState.IDLE) {
-                positionBubbleAboveKeyboard()
-            }
-            // La barre de prévisualisation ouvre elle-même le clavier : sans ce recalage,
-            // elle reste sous le clavier (donc invisible) car ajoutée avec un y approximatif.
-            if (previewBarView != null) {
-                repositionPreviewBarAboveKeyboard()
+                if (!userMovedBubble && bubbleView != null && currentState == UiState.IDLE) {
+                    positionBubbleAboveKeyboard()
+                }
+                if (previewBarView != null) {
+                    repositionPreviewBarAboveKeyboard()
+                }
             }
         }
 
+        if (!android.provider.Settings.canDrawOverlays(this)) return
         keyboardProbeView = probe
-        windowManager.addView(probe, params)
+        try {
+            windowManager.addView(probe, params)
+        } catch (_: Exception) {
+            keyboardProbeView = null
+        }
     }
 
     private fun repositionPreviewBarAboveKeyboard() {
         val lp = previewBarLayoutParams ?: return
         val view = previewBarView ?: return
-        lp.y = keyboardHeight + (8 * resources.displayMetrics.density).toInt()
-        windowManager.updateViewLayout(view, lp)
+        lp.y = keyboardHeight + ThemeUiHelper.dpToPx(this, 8f)
+        safeUpdateViewLayout(view, lp)
     }
 
     private fun positionBubbleAboveKeyboard() {
         val lp = bubbleLayoutParams ?: return
         val view = bubbleView ?: return
-        val margin = (KEYBOARD_MARGIN_DP * resources.displayMetrics.density).toInt()
+        val margin = ThemeUiHelper.dpToPx(this, KEYBOARD_MARGIN_DP.toFloat())
         lp.gravity = Gravity.BOTTOM or Gravity.START
-        lp.x = margin
+        lp.x = computePresetX(app.extPrefs.bubblePositionPreset)
         lp.y = keyboardHeight + margin
-        windowManager.updateViewLayout(bubbleView, lp)
+        clampBubblePosition(lp, reserveForButtons = shouldShowQuickActions())
+        safeUpdateViewLayout(view, lp)
         lastBubbleX = lp.x
         lastBubbleY = lp.y
     }
 
     private fun removeKeyboardProbe() {
-        keyboardProbeView?.let { windowManager.removeView(it) }
+        keyboardProbeView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
         keyboardProbeView = null
     }
 }
